@@ -10,13 +10,16 @@ import ".." as Shell
 // records the composited monitor, so strokes land in the video as they are drawn.
 //   drawing off  click-through: the input mask holds only the toolbar
 //   drawing on   the recorded monitor takes the pointer; right-click turns it off
-// The toolbar never goes in the video: it sits outside the recorded region (below,
-// above, right or left of it), else on another monitor, else nowhere (use the keys).
+// The toolbar starts outside the video: outside the recorded region (below, above,
+// right or left of it), else on another monitor, else nowhere (use the keys). Drag
+// it by its card to move it anywhere on its monitor (into the video too, if you
+// like); it stays there until the recording stops.
 // Keyboard: on demand while drawing is on (a click on the overlay takes it, so Shift
 // snaps lines and arrows, Esc turns drawing off, Ctrl+Z undoes), exclusive while a
 // label is being typed, never otherwise. Toggle drawing from the toolbar, the
-// recording indicator or Ctrl+Shift+6; Ctrl+Shift+Alt+6 clears. Stopping the
-// recording clears everything.
+// recording indicator or Ctrl+Shift+6; Ctrl+Shift+Alt+6 clears. The toolbar also
+// shows the elapsed time and a stop button (or run lilypad record again). Stopping
+// the recording clears everything.
 PanelWindow {
   id: root
 
@@ -30,7 +33,7 @@ PanelWindow {
   readonly property int margin: 8
   readonly property int swatchRoom: 46
 
-  visible: active && (recorded || toolbarHere || editor.ops.length > 0)
+  visible: active && Capture.State.pickerReleased && (recorded || toolbarHere || editor.ops.length > 0)
   color: "transparent"
   anchors { left: true; right: true; top: true; bottom: true }
   WlrLayershell.layer: WlrLayer.Overlay
@@ -71,6 +74,7 @@ PanelWindow {
   Connections {
     target: toolbar
     function onSwatchesShownChanged() { ++root.maskStamp; }
+    function onDraggingChanged() { ++root.maskStamp; }
   }
   Rectangle {
     width: 1
@@ -175,6 +179,7 @@ PanelWindow {
     id: toolbar
     anchors.fill: parent
     mode: "live"
+    movable: true
     opened: root.toolbarHere
     barX: root.spot && root.spot.x >= 0 ? root.spot.x : -1
     barY: root.spot && root.spot.y >= 0 ? root.spot.y : -1
@@ -184,10 +189,13 @@ PanelWindow {
     color: Capture.State.liveColor
     canUndo: Capture.State.liveHistory.length > 0
     fading: Capture.State.liveFade
+    recording: Capture.State.recording
+    recordingSince: Capture.State.recordingSince
     onToolPicked: name => Capture.State.setLiveTool(name)
     onColorPicked: index => Capture.State.pickLiveColor(index)
     onUndoClicked: Capture.State.liveUndo()
     onClearClicked: Capture.State.clearDrawing()
     onFadeClicked: Capture.State.liveFade = !Capture.State.liveFade
+    onStopClicked: Capture.State.record()
   }
 }

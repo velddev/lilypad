@@ -9,9 +9,44 @@ Singleton {
   id: root
   readonly property string tool: Quickshell.shellDir + "/../bin/lilypad"
   readonly property string runtimeDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/lilypad"
+  readonly property string regionsTool: Quickshell.shellDir + "/../bin/lilypad-regions"
+  readonly property string socketPath: runtimeDir + "/shell-" + fnv1a32Hex(Quickshell.shellDir.replace(/\/+$/, "")) + ".sock"
+  readonly property bool tracing: Quickshell.env("LILYPAD_TRACE") === "1"
+
+  function fnv1a32Hex(text) {
+    const utf8 = encodeURIComponent(text).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < utf8.length; i++) hash = Math.imul(hash ^ utf8.charCodeAt(i), 0x01000193);
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  }
+
+  property string staleFilesSweptFor: ""
+  readonly property bool staleFilesSwept: selecting && staleFilesSweptFor === selectionToken
+
+  function sweepStaleFiles() {
+    if (staleFileSweeper.running || staleFilesSwept) return;
+    staleFileSweeper.sweepingFor = selectionToken;
+    staleFileSweeper.running = true;
+  }
+
+  Process {
+    id: staleFileSweeper
+    property string sweepingFor: ""
+    command: ["sh", "-c", 'cd "$1" && rm -f freeze-*.ppm regions-*.json annotated-*.ppm', "_", root.runtimeDir]
+    onExited: {
+      root.staleFilesSweptFor = sweepingFor;
+      if (root.selecting && sweepingFor !== root.selectionToken) root.sweepStaleFiles();
+    }
+  }
+
+  function traceStep(step) {
+    if (tracing) console.info("lilypad-trace", Date.now(), step);
+  }
 
   // Region picker: lilypad asks for a selection and waits for the reply file.
   property bool selecting: false
+  property int boundPickers: 0
+  readonly property bool pickerReleased: !selecting && boundPickers === 0
   property string selectionToken: ""
   // "image": a screenshot, drawn on before the region is picked. "record": a recording's
   // region, drawn on too; the drawings carry over to the live overlay. "region": just the area.
@@ -215,7 +250,42 @@ Singleton {
     onTriggered: root.notice = ""
   }
 
+  function answerSocketLine(line) {
+    try {
+      const call = JSON.parse(line);
+      const command = ipc[call[0]];
+      if (typeof command !== "function") return "error";
+      traceStep("socket " + call[0]);
+      const result = command.apply(ipc, call.slice(1));
+      return "ok\t" + (result === undefined ? "" : result);
+    } catch (error) {
+      return "error";
+    }
+  }
+
+  Process {
+    running: true
+    command: ["sh", "-c", 'mkdir -p "$1" && rm -f "$2"', "_", root.runtimeDir, root.socketPath]
+    onExited: socketServer.active = true
+  }
+
+  SocketServer {
+    id: socketServer
+    active: false
+    path: root.socketPath
+    handler: Socket {
+      id: client
+      parser: SplitParser {
+        onRead: line => {
+          client.write(root.answerSocketLine(line) + "\n");
+          client.flush();
+        }
+      }
+    }
+  }
+
   IpcHandler {
+    id: ipc
     target: "capture"
     // The token of the picker that's open, or "" (lilypad polls this, so a picker lost
     // to a shell reload cancels its capture at once instead of holding the lock for minutes).
